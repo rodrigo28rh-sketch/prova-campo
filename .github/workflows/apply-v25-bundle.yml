@@ -1,0 +1,56 @@
+name: Apply Prova Campo V2.5 Native Bundle
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apply-test-commit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: fix/android-native-camera-reports-v241
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Verify and apply source bundle
+        shell: bash
+        run: |
+          echo '15d85217e577c6e0230e850f99378e7e8f851afd39622c6891b43d852b79f170  .r7/v25-native-patch.tar.gz' | sha256sum -c -
+          tar -xzf .r7/v25-native-patch.tar.gz
+
+      - name: Install official native plugins and refresh lockfile
+        run: |
+          npm install --save-exact @capacitor/core@8.5.0 @capacitor/camera@8 @capacitor/geolocation@8 @capacitor/filesystem@8 @capacitor/share@8
+          npm install --save-dev --save-exact @capacitor/cli@8.5.0 @capacitor/android@8.5.0
+
+      - name: Security regression
+        run: npm run check:security
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Dependency audit
+        run: npm audit --audit-level=high
+
+      - name: Build web app
+        run: npm run build
+
+      - name: Commit verified V2.5 source
+        shell: bash
+        run: |
+          rm -f .r7/v25-native-patch.tar.gz
+          rmdir .r7 2>/dev/null || true
+          git config user.name "R7 App Factory"
+          git config user.email "actions@users.noreply.github.com"
+          git add src scripts/security-regression.mjs package.json package-lock.json .r7
+          git commit -m "feat: native Android camera GPS and report sharing v2.5"
+          git push origin HEAD:fix/android-native-camera-reports-v241
