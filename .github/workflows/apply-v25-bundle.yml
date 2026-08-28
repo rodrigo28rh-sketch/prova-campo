@@ -24,7 +24,9 @@ jobs:
       - name: Verify and apply source bundle
         shell: bash
         run: |
-          echo '15d85217e577c6e0230e850f99378e7e8f851afd39622c6891b43d852b79f170  .r7/v25-native-patch.tar.gz' | sha256sum -c -
+          test "$(git rev-parse HEAD:.r7/v25-native-patch.tar.gz)" = "052f331f9379e48e929d5d913a481aafc31a5da3"
+          sha256sum .r7/v25-native-patch.tar.gz
+          tar -tzf .r7/v25-native-patch.tar.gz >/dev/null
           tar -xzf .r7/v25-native-patch.tar.gz
 
       - name: Install official native plugins and refresh lockfile
