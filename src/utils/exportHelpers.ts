@@ -1,6 +1,7 @@
 import jsPDF from 'jspdf';
 import { CapturedEvidence, ProjectWorkspace } from '../types';
 import { NICHE_CONFIGS } from '../data/mockData';
+import { isNativeDevice, shareBase64File, shareTextFile } from './nativeDevice';
 
 function sourceLabel(item: CapturedEvidence): string {
   if (item.captureSource === 'camera') return 'CAPTURA DE CAMPO';
@@ -24,7 +25,7 @@ function fitImage(doc: jsPDF, dataUrl: string, x: number, y: number, maxW: numbe
   }
 }
 
-export function generatePdfReport(
+export async function generatePdfReport(
   project: ProjectWorkspace,
   evidences: CapturedEvidence[],
   reportType: 'rdo' | 'laudo' | 'ponto' | 'entregas' | 'completo',
@@ -179,7 +180,12 @@ export function generatePdfReport(
     doc.text(`Prova Campo • SHA-256 local • horário do dispositivo • Página ${i} de ${totalPages}`, margin, pageHeight - 8);
   }
 
-  doc.save(`prova-campo-${reportType}-${project.code}-${Date.now()}.pdf`);
+  const filename = `prova-campo-${reportType}-${project.code}-${Date.now()}.pdf`;
+  if (isNativeDevice()) {
+    const dataUri = doc.output('datauristring');
+    const base64 = dataUri.slice(dataUri.indexOf(',') + 1);
+    await shareBase64File(filename, base64, 'application/pdf', 'Relatório Prova Campo');
+  } else { doc.save(filename); }
 }
 
 function escapeCsvCell(value: unknown): string {
@@ -189,7 +195,7 @@ function escapeCsvCell(value: unknown): string {
   return `"${text.replace(/"/g, '""')}"`;
 }
 
-export function exportEvidencesToCsv(project: ProjectWorkspace, evidences: CapturedEvidence[]) {
+export async function exportEvidencesToCsv(project: ProjectWorkspace, evidences: CapturedEvidence[]) {
   const headers = [
     'ID Registro', 'Origem', 'Data', 'Hora', 'Nicho', 'Projeto', 'Status / Etapa',
     'Endereco Informado', 'GPS Validado', 'Latitude', 'Longitude', 'Altitude (m)',
@@ -228,16 +234,15 @@ export function exportEvidencesToCsv(project: ProjectWorkspace, evidences: Captu
   });
 
   const csvContent = '\uFEFF' + [headers.map(escapeCsvCell).join(';'), ...rows].join('\r\n');
+  const filename = `prova-campo-evidencias-${project.code}-${Date.now()}.csv`;
+  if (await shareTextFile(filename, csvContent, 'text/csv;charset=utf-8', 'Planilha Prova Campo')) return;
   const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
-  link.href = url;
-  link.download = `prova-campo-evidencias-${project.code}-${Date.now()}.csv`;
-  link.click();
-  URL.revokeObjectURL(url);
+  link.href = url; link.download = filename; link.click(); URL.revokeObjectURL(url);
 }
 
-export function exportEvidencesToGeoJson(project: ProjectWorkspace, evidences: CapturedEvidence[]) {
+export async function exportEvidencesToGeoJson(project: ProjectWorkspace, evidences: CapturedEvidence[]) {
   const geojson = {
     type: 'FeatureCollection',
     metadata: {
@@ -276,11 +281,11 @@ export function exportEvidencesToGeoJson(project: ProjectWorkspace, evidences: C
     })),
   };
 
-  const blob = new Blob([JSON.stringify(geojson, null, 2)], { type: 'application/geo+json' });
+  const content = JSON.stringify(geojson, null, 2);
+  const filename = `prova-campo-${project.code}.geojson`;
+  if (await shareTextFile(filename, content, 'application/geo+json', 'GeoJSON Prova Campo')) return;
+  const blob = new Blob([content], { type: 'application/geo+json' });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
-  link.href = url;
-  link.download = `prova-campo-${project.code}.geojson`;
-  link.click();
-  URL.revokeObjectURL(url);
+  link.href = url; link.download = filename; link.click(); URL.revokeObjectURL(url);
 }

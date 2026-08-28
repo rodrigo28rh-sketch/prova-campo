@@ -8,6 +8,7 @@ import { CaptureSource, IndustryNiche, Coordinates, WeatherData } from '../types
 import { NICHE_CONFIGS } from '../data/mockData';
 import { getHeadingDirection } from '../utils/watermark';
 import { validateImageFile } from '../utils/fileSecurity';
+import { isNativeDevice, takeNativePhoto } from '../utils/nativeDevice';
 
 interface CameraViewProps {
   currentNiche: IndustryNiche;
@@ -68,6 +69,7 @@ export const CameraView: React.FC<CameraViewProps> = ({
   const [capturingAnim, setCapturingAnim] = useState(false);
   const [currentTime, setCurrentTime] = useState(new Date());
   const [cameraError, setCameraError] = useState<string | null>(null);
+  const nativeMode = isNativeDevice();
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const imageFallbackRef = useRef<HTMLImageElement>(null);
@@ -98,17 +100,47 @@ export const CameraView: React.FC<CameraViewProps> = ({
     };
   }, []);
 
+  // Web/PWA mantém preview WebRTC; Android/iOS usam câmera nativa.
   useEffect(() => {
-    if (autoStartAttemptedRef.current) return;
+    if (nativeMode || autoStartAttemptedRef.current) return;
     autoStartAttemptedRef.current = true;
-    const timer = window.setTimeout(() => {
-      void startLiveCamera('environment');
-    }, 250);
+    const timer = window.setTimeout(() => { void startLiveCamera('environment'); }, 250);
     return () => window.clearTimeout(timer);
-  }, []);
+  }, [nativeMode]);
+
+  async function captureWithNativeCamera() {
+    if (!gpsVerified) {
+      onNotify('Validando GPS antes da foto. Aguarde o indicador ficar verde e toque novamente na câmera.');
+      onRequestGps();
+      return;
+    }
+    try {
+      setCapturingAnim(true);
+      setCameraError(null);
+      const result = await takeNativePhoto();
+      await validateImageFile(result.file);
+      setImportedFile(result.file);
+      setImportedPreviewUrl(result.dataUrl);
+      setSourceMode('camera');
+      setStreaming(false);
+      const image = new Image();
+      image.onload = () => { void onCapture(image, 'camera', result.file); setCapturingAnim(false); };
+      image.onerror = () => { setCapturingAnim(false); setCameraError('A câmera fotografou, mas a imagem não pôde ser carregada para o registro.'); };
+      image.src = result.dataUrl;
+    } catch (error) {
+      setCapturingAnim(false);
+      const code = error instanceof Error ? error.message : 'NATIVE_CAMERA_FAILED';
+      const message = code === 'CAMERA_PERMISSION_DENIED'
+        ? 'Permissão de câmera negada. Libere Câmera em Configurações > Apps > Prova Campo > Permissões.'
+        : code.toLowerCase().includes('cancel') ? 'Captura cancelada.' : 'Não foi possível abrir a câmera nativa do Android.';
+      setCameraError(message);
+      onNotify(message);
+    }
+  }
 
   // Iniciar Câmera
   async function startLiveCamera(targetFacing = facing) {
+    if (nativeMode) { await captureWithNativeCamera(); return; }
     try {
       setCameraError(null);
       if (!navigator.mediaDevices?.getUserMedia) {
@@ -157,6 +189,7 @@ export const CameraView: React.FC<CameraViewProps> = ({
   }
 
   function handleSwitchLens() {
+    if (nativeMode) { onNotify('Use a troca de lente da câmera nativa do Android.'); return; }
     const nextFacing = facing === 'environment' ? 'user' : 'environment';
     setFacing(nextFacing);
     if (streaming) {
@@ -211,13 +244,12 @@ export const CameraView: React.FC<CameraViewProps> = ({
   }
 
   function triggerShutter() {
+    if (nativeMode) { void captureWithNativeCamera(); return; }
     const blocked = sourceMode === 'demo' || (sourceMode === 'camera' && !gpsVerified);
     if (blocked) return;
     setCapturingAnim(true);
     const sourceEl = streaming && videoRef.current ? videoRef.current : imageFallbackRef.current;
-    if (sourceEl) {
-      void onCapture(sourceEl, sourceMode, sourceMode === 'imported' ? importedFile : null);
-    }
+    if (sourceEl) void onCapture(sourceEl, sourceMode, sourceMode === 'imported' ? importedFile : null);
     setTimeout(() => setCapturingAnim(false), 300);
   }
 
@@ -229,7 +261,7 @@ export const CameraView: React.FC<CameraViewProps> = ({
 
   const currentNicheConfig = NICHE_CONFIGS[currentNiche];
   const activeColor = colorTheme || currentNicheConfig.badgeColor;
-  const shutterDisabled = sourceMode === 'demo' || (sourceMode === 'camera' && !gpsVerified);
+  const shutterDisabled = nativeMode ? false : sourceMode === 'demo' || (sourceMode === 'camera' && !gpsVerified);
 
   return (
     <div className="relative flex-1 flex flex-col items-center justify-center p-2 sm:p-4 min-h-0 bg-slate-950 overflow-hidden">
@@ -271,7 +303,7 @@ export const CameraView: React.FC<CameraViewProps> = ({
       <div className="relative w-full max-w-xl aspect-[3/4] max-h-[calc(100vh-175px)] rounded-2xl overflow-hidden bg-black shadow-2xl border border-slate-800 flex items-center justify-center">
         
         {/* Preview exclusivo da imagem importada. Nenhuma foto ficticia e usada no estado inicial. */}
-        {sourceMode === 'imported' && importedPreviewUrl && (
+        {(sourceMode === 'imported' || (nativeMode && sourceMode === 'camera')) && importedPreviewUrl && (
           <img
             ref={imageFallbackRef}
             src={importedPreviewUrl}
@@ -281,15 +313,15 @@ export const CameraView: React.FC<CameraViewProps> = ({
         )}
 
         {!streaming && sourceMode === 'demo' && (
-          <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-slate-950 text-slate-400 px-8 text-center">
-            <Camera size={54} className="text-slate-600" />
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-4 bg-slate-950 text-slate-400 px-8 text-center">
+            <Camera size={58} className={nativeMode ? 'text-emerald-400' : 'text-slate-600'} />
             <div>
-              <p className="text-sm font-bold text-slate-200">{cameraError ? 'Câmera não disponível' : 'Iniciando câmera...'}</p>
-              <p className="text-xs mt-1">{cameraError || 'Aguarde a solicitação de permissão do Android.'}</p>
-              {cameraError && (
-                <button onClick={() => void startLiveCamera('environment')} className="mt-2 px-4 py-2 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow-lg">
-                  Tentar novamente
-                </button>
+              <p className="text-base font-black text-slate-100">{nativeMode ? 'Câmera nativa Android' : cameraError ? 'Câmera não disponível' : 'Iniciando câmera...'}</p>
+              <p className="text-xs mt-1 max-w-xs">{nativeMode ? (gpsVerified ? 'GPS validado. Toque abaixo para abrir a câmera do aparelho.' : 'Primeiro valide o GPS; depois a câmera abrirá em tela cheia.') : (cameraError || 'Aguarde a permissão do navegador.')}</p>
+              {nativeMode ? (
+                <button onClick={() => void captureWithNativeCamera()} className="mt-4 px-5 py-3 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-black shadow-lg">{gpsVerified ? 'Abrir câmera' : 'Validar GPS primeiro'}</button>
+              ) : cameraError && (
+                <button onClick={() => void startLiveCamera('environment')} className="mt-2 px-4 py-2 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow-lg">Tentar novamente</button>
               )}
             </div>
           </div>
@@ -384,7 +416,7 @@ export const CameraView: React.FC<CameraViewProps> = ({
               className="flex items-center gap-1.5 bg-emerald-600/90 hover:bg-emerald-500 text-white text-xs font-semibold px-3 py-1.5 rounded-full backdrop-blur-md border border-emerald-400/40 shadow-lg transition-all"
             >
               <Camera size={15} />
-              <span className="hidden xs:inline">Ativar câmera</span>
+              <span className="hidden xs:inline">{nativeMode ? 'Abrir câmera' : 'Ativar câmera'}</span>
               <span className="xs:hidden">Câmera</span>
             </button>
           )}
@@ -540,7 +572,7 @@ export const CameraView: React.FC<CameraViewProps> = ({
       <div className="mt-2 text-center">
         <p className="text-[11px] text-slate-400 flex items-center justify-center gap-1.5">
           <ShieldCheck size={14} className="text-emerald-400" />
-          <span>{sourceMode === 'camera' ? (gpsVerified ? 'Captura de campo pronta • GPS validado • SHA-256 real no registro' : 'Atualize o GPS para habilitar captura de campo') : sourceMode === 'imported' ? 'Imagem importada será identificada permanentemente como IMPORTADA' : 'Camera inativa - ative a camera ou importe uma imagem'}</span>
+          <span>{nativeMode ? (gpsVerified ? 'Android nativo pronto • GPS validado • toque em Câmera ou no obturador' : 'Android nativo pronto • valide o GPS para liberar a captura') : sourceMode === 'camera' ? (gpsVerified ? 'Captura de campo pronta • GPS validado • SHA-256 real no registro' : 'Atualize o GPS para habilitar captura de campo') : sourceMode === 'imported' ? 'Imagem importada será identificada permanentemente como IMPORTADA' : 'Câmera inativa - ative a câmera ou importe uma imagem'}</span>
         </p>
       </div>
     </div>
