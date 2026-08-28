@@ -1,0 +1,47 @@
+name: Strix Security Gate
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  strix:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Require Strix secrets
+        env:
+          STRIX_LLM: ${{ secrets.STRIX_LLM }}
+          LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+        run: |
+          if [ -z "$STRIX_LLM" ] || [ -z "$LLM_API_KEY" ]; then
+            echo "STRIX_LLM/LLM_API_KEY are not configured; Strix cannot be a release gate." >&2
+            exit 1
+          fi
+      - name: Install pinned Strix CLI
+        run: python -m pip install --disable-pip-version-check "strix-agent==1.5.3"
+      - name: Run diff-scoped Strix scan
+        env:
+          STRIX_LLM: ${{ secrets.STRIX_LLM }}
+          LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+        run: strix -n -t ./ --scan-mode quick --scope-mode diff --diff-base "origin/${{ github.base_ref }}" --max-budget 10
+      - name: Verify Strix completed
+        if: always()
+        run: |
+          run_json=$(ls -t strix_runs/*/run.json 2>/dev/null | head -1)
+          test -n "$run_json" || { echo "Strix did not produce run.json" >&2; exit 1; }
+          status=$(python -c 'import json,sys; print(json.load(open(sys.argv[1]))["status"])' "$run_json")
+          test "$status" = "completed" || { echo "Strix status: $status" >&2; exit 1; }
+      - name: Upload Strix SARIF
+        if: always()
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: strix_runs
