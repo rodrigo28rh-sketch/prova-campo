@@ -41,6 +41,9 @@ jobs:
       - name: Install Capacitor Android toolchain
         run: npm install --no-save --package-lock=false @capacitor/core@8.5.0 @capacitor/cli@8.5.0 @capacitor/android@8.5.0
 
+      - name: Audit native toolchain
+        run: npm audit --audit-level=high
+
       - name: Generate Android project
         run: |
           rm -rf android
@@ -52,7 +55,7 @@ jobs:
         run: |
           MANIFEST="android/app/src/main/AndroidManifest.xml"
           sed -i '/<application/i\    <uses-permission android:name="android.permission.CAMERA" />\n    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />\n    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />' "$MANIFEST"
-          sed -i 's/<application /<application android:usesCleartextTraffic="false" /' "$MANIFEST"
+          perl -0pi -e 's/<application\s+/<application\n        android:usesCleartextTraffic="false"\n        /' "$MANIFEST"
           grep -q 'android.permission.CAMERA' "$MANIFEST"
           grep -q 'android.permission.ACCESS_FINE_LOCATION' "$MANIFEST"
           grep -q 'android.permission.ACCESS_COARSE_LOCATION' "$MANIFEST"
