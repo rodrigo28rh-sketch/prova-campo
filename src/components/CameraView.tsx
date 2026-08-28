@@ -67,11 +67,13 @@ export const CameraView: React.FC<CameraViewProps> = ({
   const [tiltAngle, setTiltAngle] = useState(0.8);
   const [capturingAnim, setCapturingAnim] = useState(false);
   const [currentTime, setCurrentTime] = useState(new Date());
+  const [cameraError, setCameraError] = useState<string | null>(null);
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const imageFallbackRef = useRef<HTMLImageElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const autoStartAttemptedRef = useRef(false);
 
   // Relógio em tempo real com precisão
   useEffect(() => {
@@ -96,9 +98,22 @@ export const CameraView: React.FC<CameraViewProps> = ({
     };
   }, []);
 
+  useEffect(() => {
+    if (autoStartAttemptedRef.current) return;
+    autoStartAttemptedRef.current = true;
+    const timer = window.setTimeout(() => {
+      void startLiveCamera('environment');
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, []);
+
   // Iniciar Câmera
   async function startLiveCamera(targetFacing = facing) {
     try {
+      setCameraError(null);
+      if (!navigator.mediaDevices?.getUserMedia) {
+        throw new Error('MEDIA_DEVICES_UNAVAILABLE');
+      }
       if (streamRef.current) {
         streamRef.current.getTracks().forEach((track) => track.stop());
       }
@@ -116,6 +131,7 @@ export const CameraView: React.FC<CameraViewProps> = ({
         await videoRef.current.play();
       }
       setStreaming(true);
+      setCameraError(null);
       setSourceMode('camera');
       setImportedFile(null);
       setImportedPreviewUrl(null);
@@ -127,8 +143,15 @@ export const CameraView: React.FC<CameraViewProps> = ({
       setStreaming(false);
       setSourceMode('demo');
       const message = error instanceof DOMException && error.name === 'NotAllowedError'
-        ? 'Permissão de câmera negada. Libere a câmera nas configurações do navegador/aparelho.'
-        : 'Não foi possível iniciar a câmera neste dispositivo.';
+        ? 'Permissão de câmera negada. No Android, abra Configurações > Apps > Prova Campo > Permissões > Câmera e permita o acesso.'
+        : error instanceof DOMException && error.name === 'NotFoundError'
+          ? 'Nenhuma câmera compatível foi encontrada neste aparelho.'
+          : error instanceof DOMException && error.name === 'NotReadableError'
+            ? 'A câmera está ocupada por outro aplicativo. Feche outros apps que usam a câmera e tente novamente.'
+            : error instanceof Error && error.message === 'MEDIA_DEVICES_UNAVAILABLE'
+              ? 'A câmera ao vivo não está disponível neste WebView. Confira a permissão e toque em Tentar novamente.'
+              : 'Não foi possível iniciar a câmera. Confira a permissão do Prova Campo e tente novamente.';
+      setCameraError(message);
       onNotify(message);
     }
   }
@@ -261,8 +284,13 @@ export const CameraView: React.FC<CameraViewProps> = ({
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-slate-950 text-slate-400 px-8 text-center">
             <Camera size={54} className="text-slate-600" />
             <div>
-              <p className="text-sm font-bold text-slate-200">Camera ainda nao iniciada</p>
-              <p className="text-xs mt-1">Ative a camera para uma captura de campo ou importe uma imagem, que sera marcada permanentemente como IMPORTADA.</p>
+              <p className="text-sm font-bold text-slate-200">{cameraError ? 'Câmera não disponível' : 'Iniciando câmera...'}</p>
+              <p className="text-xs mt-1">{cameraError || 'Aguarde a solicitação de permissão do Android.'}</p>
+              {cameraError && (
+                <button onClick={() => void startLiveCamera('environment')} className="mt-2 px-4 py-2 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow-lg">
+                  Tentar novamente
+                </button>
+              )}
             </div>
           </div>
         )}
@@ -271,6 +299,7 @@ export const CameraView: React.FC<CameraViewProps> = ({
         <video
           ref={videoRef}
           playsInline
+          autoPlay
           muted
           className={`absolute inset-0 w-full h-full object-cover select-none transition-opacity duration-300 ${
             streaming ? 'opacity-100' : 'opacity-0 pointer-events-none'
@@ -351,7 +380,7 @@ export const CameraView: React.FC<CameraViewProps> = ({
         <div className="absolute top-3 left-3 z-30 flex items-center gap-1.5">
           {!streaming && (
             <button
-              onClick={() => startLiveCamera()}
+              onClick={() => void startLiveCamera()}
               className="flex items-center gap-1.5 bg-emerald-600/90 hover:bg-emerald-500 text-white text-xs font-semibold px-3 py-1.5 rounded-full backdrop-blur-md border border-emerald-400/40 shadow-lg transition-all"
             >
               <Camera size={15} />
