@@ -260,20 +260,8 @@ export default function App() {
       return;
     }
 
-    if (!operator.trim()) {
-      setMobileInspectorOpen(true);
-      showToast('Informe o operador responsável antes de registrar a evidência.');
-      return;
-    }
-
     const gpsAgeMs = gpsCapturedAt ? Date.now() - new Date(gpsCapturedAt).getTime() : Number.POSITIVE_INFINITY;
     const freshGps = gpsVerified && gpsAgeMs <= 120000;
-    if (captureSource === 'camera' && !freshGps) {
-      setGpsVerified(false);
-      showToast('Atualize o GPS. A captura de campo exige posição válida obtida nos últimos 2 minutos.');
-      return;
-    }
-
     const canvas = canvasRef.current;
     if (!canvas) return;
 
@@ -432,7 +420,9 @@ export default function App() {
       if (cloudSession) void syncOneEvidence(newEvidence, currentProject);
       confetti({ particleCount: 20, spread: 55, origin: { y: 0.85 } });
       showToast(captureSource === 'camera'
-        ? 'Evidência de campo salva com GPS e SHA-256 real.'
+        ? (gpsAssociated
+          ? 'Evidência de campo salva com GPS e SHA-256 real.'
+          : 'Foto salva com SHA-256. GPS não validado: registro marcado como incompleto.')
         : 'Imagem importada salva e identificada como IMPORTADA com SHA-256 real.');
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Falha desconhecida ao registrar a evidência.';
@@ -482,7 +472,7 @@ export default function App() {
               <div className="flex items-center gap-1.5">
                 <span className="font-black tracking-wider text-base text-white">PROVA CAMPO</span>
                 <span className="text-[10px] font-extrabold bg-emerald-500 text-slate-950 px-1.5 py-0.2 rounded font-mono">
-                  V2.5
+                  V2.5.1 BETA
                 </span>
               </div>
               <p className="text-[9px] text-slate-400 font-medium tracking-tight hidden xs:block">

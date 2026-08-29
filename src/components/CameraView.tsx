@@ -109,12 +109,10 @@ export const CameraView: React.FC<CameraViewProps> = ({
   }, [nativeMode]);
 
   async function captureWithNativeCamera() {
-    if (!gpsVerified) {
-      onNotify('Validando GPS antes da foto. Aguarde o indicador ficar verde e toque novamente na câmera.');
-      onRequestGps();
-      return;
-    }
     try {
+      if (!gpsVerified) {
+        onNotify('Abrindo câmera nativa. GPS ainda não validado; o registro ficará marcado como incompleto.');
+      }
       setCapturingAnim(true);
       setCameraError(null);
       const result = await takeNativePhoto();
