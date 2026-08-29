@@ -1,0 +1,62 @@
+name: Promote Prova Campo V2.6 Cloud
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  promote:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: release/prova-campo-v2.6-cloud
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Promote release identity
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('src/App.tsx')
+          s = p.read_text()
+          if 'V2.5.1 BETA' not in s:
+              raise SystemExit('version badge anchor not found')
+          p.write_text(s.replace('V2.5.1 BETA', 'V2.6 CLOUD', 1))
+          PY
+          npm install --package-lock-only --ignore-scripts
+
+      - name: Install locked dependencies
+        run: npm ci
+
+      - name: Security regression
+        run: npm run check:security
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Audit high severity
+        run: npm audit --audit-level=high
+
+      - name: Build with real Supabase public client config
+        env:
+          VITE_SUPABASE_URL: https://ciwgsygnksotzvkssluv.supabase.co
+          VITE_SUPABASE_PUBLISHABLE_KEY: sb_publishable_rknseBzX_ybojrPJ9lpPiQ_NW3h00rI
+        run: npm run build
+
+      - name: Commit verified V2.6 cloud candidate
+        shell: bash
+        run: |
+          git config user.name "R7 App Factory"
+          git config user.email "actions@users.noreply.github.com"
+          git add src/App.tsx package-lock.json
+          git commit -m "release: Prova Campo V2.6 Cloud identity and lockfile"
+          git push origin HEAD:release/prova-campo-v2.6-cloud
