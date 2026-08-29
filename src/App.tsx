@@ -472,7 +472,7 @@ export default function App() {
               <div className="flex items-center gap-1.5">
                 <span className="font-black tracking-wider text-base text-white">PROVA CAMPO</span>
                 <span className="text-[10px] font-extrabold bg-emerald-500 text-slate-950 px-1.5 py-0.2 rounded font-mono">
-                  V2.5.1 BETA
+                  V2.6 CLOUD
                 </span>
               </div>
               <p className="text-[9px] text-slate-400 font-medium tracking-tight hidden xs:block">
