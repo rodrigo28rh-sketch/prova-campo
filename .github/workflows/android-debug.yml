@@ -26,6 +26,9 @@ jobs:
           distribution: temurin
           java-version: '21'
 
+      - name: Refresh lockfile metadata
+        run: npm install --package-lock-only --ignore-scripts
+
       - name: Install web dependencies
         run: npm ci
 
