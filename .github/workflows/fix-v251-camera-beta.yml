@@ -1,0 +1,117 @@
+name: Fix Prova Campo V2.5.1 Camera Beta
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  fix-test-commit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: fix/v251-camera-direct-beta
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Apply direct native camera beta fix
+        shell: bash
+        run: |
+          python3 <<'PY'
+          from pathlib import Path
+          import json
+
+          # Camera: never block opening the native Android camera because GPS is pending.
+          p = Path('src/components/CameraView.tsx')
+          s = p.read_text()
+          old = '''  async function captureWithNativeCamera() {\n    if (!gpsVerified) {\n      onNotify('Validando GPS antes da foto. Aguarde o indicador ficar verde e toque novamente na câmera.');\n      onRequestGps();\n      return;\n    }\n    try {\n'''
+          new = '''  async function captureWithNativeCamera() {\n    try {\n      if (!gpsVerified) {\n        onNotify('Abrindo câmera nativa. GPS ainda não validado; o registro ficará marcado como incompleto.');\n      }\n'''
+          if old not in s:
+            raise SystemExit('camera GPS gate anchor not found')
+          s = s.replace(old, new, 1)
+          p.write_text(s)
+
+          # App: do not discard a field photo because operator or GPS metadata is missing.
+          p = Path('src/App.tsx')
+          s = p.read_text()
+          old_operator = '''    if (!operator.trim()) {\n      setMobileInspectorOpen(true);\n      showToast('Informe o operador responsável antes de registrar a evidência.');\n      return;\n    }\n\n'''
+          if old_operator not in s:
+            raise SystemExit('operator gate anchor not found')
+          s = s.replace(old_operator, '', 1)
+
+          old_gps = '''    if (captureSource === 'camera' && !freshGps) {\n      setGpsVerified(false);\n      showToast('Atualize o GPS. A captura de campo exige posição válida obtida nos últimos 2 minutos.');\n      return;\n    }\n\n'''
+          if old_gps not in s:
+            raise SystemExit('capture GPS gate anchor not found')
+          s = s.replace(old_gps, '', 1)
+
+          old_toast = '''      showToast(captureSource === 'camera'\n        ? 'Evidência de campo salva com GPS e SHA-256 real.'\n        : 'Imagem importada salva e identificada como IMPORTADA com SHA-256 real.');'''
+          new_toast = '''      showToast(captureSource === 'camera'\n        ? (gpsAssociated\n          ? 'Evidência de campo salva com GPS e SHA-256 real.'\n          : 'Foto salva com SHA-256. GPS não validado: registro marcado como incompleto.')\n        : 'Imagem importada salva e identificada como IMPORTADA com SHA-256 real.');'''
+          if old_toast not in s:
+            raise SystemExit('capture toast anchor not found')
+          s = s.replace(old_toast, new_toast, 1)
+          s = s.replace('                  V2.5\n', '                  V2.5.1 BETA\n', 1)
+          p.write_text(s)
+
+          # Security regression: incomplete metadata is explicit, never fabricated.
+          p = Path('scripts/security-regression.mjs')
+          s = p.read_text()
+          s = s.replace(
+            '''  ['Captura de câmera exige GPS recente', files.app.includes("captureSource === 'camera' && !freshGps") && files.app.includes('gpsAgeMs <= 120000')],''',
+            '''  ['Captura sem GPS não fabrica coordenadas', files.app.includes("const gpsAssociated = captureSource === 'camera' && freshGps") && !files.app.includes("captureSource === 'camera' && !freshGps")],''',
+            1,
+          )
+          s = s.replace(
+            '''  ['Operador é obrigatório para registrar', files.app.includes('Informe o operador responsável antes de registrar a evidência')],''',
+            '''  ['Operador ausente é marcado explicitamente', files.app.includes("operator.trim() || 'Não identificado'")],''',
+            1,
+          )
+          marker = '''  ['Câmera Android usa plugin nativo oficial', files.nativeDevice.includes("from '@capacitor/camera'") && files.camera.includes('takeNativePhoto') && files.camera.includes('captureWithNativeCamera')],'''
+          direct = '''  ['Câmera nativa abre sem bloqueio prévio de GPS', files.camera.includes('Abrindo câmera nativa. GPS ainda não validado') && !files.camera.includes('Aguarde o indicador ficar verde e toque novamente')],\n'''
+          if marker not in s:
+            raise SystemExit('security native camera marker not found')
+          s = s.replace(marker, direct + marker, 1)
+          p.write_text(s)
+
+          # Distinct Android package avoids collision with the old V2.4/debug signature.
+          p = Path('capacitor.config.json')
+          cfg = json.loads(p.read_text())
+          cfg['appId'] = 'br.com.r7engenharia.provacampo.beta'
+          cfg['appName'] = 'Prova Campo BETA'
+          p.write_text(json.dumps(cfg, ensure_ascii=False, indent=2) + '\n')
+
+          p = Path('package.json')
+          pkg = json.loads(p.read_text())
+          pkg['version'] = '2.5.1-beta.1'
+          p.write_text(json.dumps(pkg, ensure_ascii=False, indent=2) + '\n')
+          PY
+
+      - name: Refresh lockfile
+        run: npm install --package-lock-only --ignore-scripts
+
+      - name: Security regression
+        run: npm run check:security
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Dependency audit
+        run: npm audit --audit-level=high
+
+      - name: Build web app
+        run: npm run build
+
+      - name: Commit verified beta fix
+        shell: bash
+        run: |
+          git config user.name "R7 App Factory"
+          git config user.email "actions@users.noreply.github.com"
+          git add src/App.tsx src/components/CameraView.tsx scripts/security-regression.mjs capacitor.config.json package.json package-lock.json
+          git commit -m "fix: open native camera immediately and preserve incomplete evidence v2.5.1 beta"
+          git push origin HEAD:fix/v251-camera-direct-beta
