@@ -28,7 +28,6 @@ jobs:
           from pathlib import Path
           import json
 
-          # Camera: never block opening the native Android camera because GPS is pending.
           p = Path('src/components/CameraView.tsx')
           s = p.read_text()
           old = '''  async function captureWithNativeCamera() {\n    if (!gpsVerified) {\n      onNotify('Validando GPS antes da foto. Aguarde o indicador ficar verde e toque novamente na câmera.');\n      onRequestGps();\n      return;\n    }\n    try {\n'''
@@ -38,7 +37,6 @@ jobs:
           s = s.replace(old, new, 1)
           p.write_text(s)
 
-          # App: do not discard a field photo because operator or GPS metadata is missing.
           p = Path('src/App.tsx')
           s = p.read_text()
           old_operator = '''    if (!operator.trim()) {\n      setMobileInspectorOpen(true);\n      showToast('Informe o operador responsável antes de registrar a evidência.');\n      return;\n    }\n\n'''
@@ -59,7 +57,6 @@ jobs:
           s = s.replace('                  V2.5\n', '                  V2.5.1 BETA\n', 1)
           p.write_text(s)
 
-          # Security regression: incomplete metadata is explicit, never fabricated.
           p = Path('scripts/security-regression.mjs')
           s = p.read_text()
           s = s.replace(
@@ -79,7 +76,6 @@ jobs:
           s = s.replace(marker, direct + marker, 1)
           p.write_text(s)
 
-          # Distinct Android package avoids collision with the old V2.4/debug signature.
           p = Path('capacitor.config.json')
           cfg = json.loads(p.read_text())
           cfg['appId'] = 'br.com.r7engenharia.provacampo.beta'
@@ -94,6 +90,9 @@ jobs:
 
       - name: Refresh lockfile
         run: npm install --package-lock-only --ignore-scripts
+
+      - name: Install locked dependencies
+        run: npm ci
 
       - name: Security regression
         run: npm run check:security
