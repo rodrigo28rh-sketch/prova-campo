@@ -30,16 +30,14 @@ function decimalToDms(value: number, latitude: boolean): string {
   const minutes = Math.floor(minutesFloat);
   const seconds = ((minutesFloat - minutes) * 60).toFixed(1);
   const direction = latitude ? (value < 0 ? 'S' : 'N') : (value < 0 ? 'W' : 'E');
-  return `${degrees}°${minutes}\'${seconds}"${direction}`;
+  return `${degrees}°${minutes}'${seconds}"${direction}`;
 }
 
 export default function App() {
-  // Navegação Principal
   const [activeTab, setActiveTab] = useState<'camera' | 'galeria' | 'relatorios'>('camera');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [mobileInspectorOpen, setMobileInspectorOpen] = useState(false);
 
-  // Projeto e Equipe local. Nuvem só é anunciada quando backend real estiver configurado.
   const initialWorkspaceRef = useRef(loadWorkspaceState());
   const [projects, setProjects] = useState<ProjectWorkspace[]>(initialWorkspaceRef.current.projects);
   const [currentProject, setCurrentProject] = useState<ProjectWorkspace>(() =>
@@ -48,13 +46,11 @@ export default function App() {
   );
   const [isTeamspaceOpen, setIsTeamspaceOpen] = useState(false);
 
-  // Nicho de Atuação Ativo
   const [currentNiche, setCurrentNiche] = useState<IndustryNiche>('obra');
   const [nicheStatus, setNicheStatus] = useState('Concretagem de Laje');
   const [nicheTag1, setNicheTag1] = useState('');
   const [nicheTag2, setNicheTag2] = useState('');
 
-  // Coordenadas GPS e Localização
   const [coordinates, setCoordinates] = useState<Coordinates>({
     latitude: 0,
     longitude: 0,
@@ -69,14 +65,12 @@ export default function App() {
   const [gpsVerified, setGpsVerified] = useState(false);
   const [gpsCapturedAt, setGpsCapturedAt] = useState<string | null>(null);
 
-  // Clima e Identificação
   const [weather, setWeather] = useState<WeatherData>(INITIAL_WEATHER);
   const [operator, setOperator] = useState(initialWorkspaceRef.current.operator);
   const [note, setNote] = useState('');
   const [colorTheme, setColorTheme] = useState('#f59e0b');
   const [showMiniMap, setShowMiniMap] = useState(true);
 
-  // Evidências e Histórico
   const [evidences, setEvidences] = useState<CapturedEvidence[]>([]);
   const [selectedCertEvidence, setSelectedCertEvidence] = useState<CapturedEvidence | null>(null);
   const [isBeforeAfterOpen, setIsBeforeAfterOpen] = useState(false);
@@ -199,27 +193,22 @@ export default function App() {
     showToast(`Projeto criado: ${project.name}`);
   }
 
-  // Quando o nicho muda, atualizamos os campos padrões
   function handleSelectNiche(niche: IndustryNiche) {
     setCurrentNiche(niche);
     const cfg = NICHE_CONFIGS[niche];
     setColorTheme(cfg.badgeColor);
     setNicheStatus(cfg.defaultStages[0] || 'Conforme');
-
     setNicheTag1('');
     setNicheTag2('');
     setNote('');
-
     showToast(`Modelo alterado para: ${cfg.label}`);
   }
 
-  // Toast
   function showToast(msg: string) {
     setToastMessage(msg);
     setTimeout(() => setToastMessage(null), 3000);
   }
 
-  // Localização real: plugin nativo no app e Geolocation API no navegador.
   async function requestRealLocation() {
     setIsLocating(true);
     setGpsVerified(false);
@@ -253,7 +242,11 @@ export default function App() {
     }
   }
 
-  // Captura com SHA-256 real dos bytes originais + manifesto determinístico.
+  /**
+   * Captura com SHA-256 + carimbo.
+   * GPS opcional: sem GPS fresco a evidência é salva como incompleta (gpsVerified=false),
+   * no estilo Timestamp Camera — a foto nunca se perde.
+   */
   async function handleCapture(sourceEl: HTMLVideoElement | HTMLImageElement, captureSource: CaptureSource, importedFile?: File | null) {
     if (captureSource === 'demo') {
       showToast('Ative a câmera real ou importe uma imagem antes de registrar.');
@@ -269,9 +262,7 @@ export default function App() {
     const gpsAgeMs = gpsCapturedAt ? Date.now() - new Date(gpsCapturedAt).getTime() : Number.POSITIVE_INFINITY;
     const freshGps = gpsVerified && gpsAgeMs <= 120000;
     if (captureSource === 'camera' && !freshGps) {
-      setGpsVerified(false);
-      showToast('Atualize o GPS. A captura de campo exige posição válida obtida nos últimos 2 minutos.');
-      return;
+      showToast('Registrando sem GPS validado — evidência marcada como incompleta.');
     }
 
     const canvas = canvasRef.current;
@@ -279,7 +270,7 @@ export default function App() {
 
     const isVideo = sourceEl instanceof HTMLVideoElement;
     const width = isVideo ? sourceEl.videoWidth : sourceEl.naturalWidth;
-    const height = isVideo ? sourceEl.videoHeight : sourceEl.naturalHeight;
+    const height isVideo ? sourceEl.videoHeight : sourceEl.naturalHeight;
     if (!width || !height) {
       showToast('A imagem ainda não está pronta para captura.');
       return;
@@ -292,7 +283,6 @@ export default function App() {
     if (!ctx) return;
 
     try {
-      // 1) Preserva os pixels originais antes de qualquer carimbo.
       ctx.clearRect(0, 0, width, height);
       ctx.drawImage(sourceEl, 0, 0, renderSize.width, renderSize.height);
       const cleanCaptureBlob = await canvasToBlob(canvas, 'image/jpeg', 0.96);
@@ -300,7 +290,6 @@ export default function App() {
       const originalHashSha256 = await sha256Blob(originalBlob);
       const originalUrl = await blobToDataUrl(originalBlob);
 
-      // 2) Metadados do momento do registro. O horário é do dispositivo, sem alegação de NTP.
       const now = new Date();
       const dateFormatted = new Intl.DateTimeFormat('pt-BR', { day: '2-digit', month: 'short', year: 'numeric' })
         .format(now)
@@ -330,12 +319,11 @@ export default function App() {
 
       const evidenceCoordinates: Coordinates = gpsAssociated ? { ...coordinates } : {
         latitude: 0, longitude: 0, altitude: null, accuracy: 0,
-        formattedDms: 'GPS não associado à origem da imagem',
-        formattedDec: 'GPS não associado à origem da imagem',
+        formattedDms: 'GPS não validado',
+        formattedDec: 'GPS não validado',
         heading: null,
       };
 
-      // 3) Gera versão carimbada usando o hash do manifesto.
       ctx.clearRect(0, 0, width, height);
       ctx.drawImage(sourceEl, 0, 0, renderSize.width, renderSize.height);
       const draftEvidence: CapturedEvidence = {
@@ -431,9 +419,13 @@ export default function App() {
       updateCurrentProject({ totalEvidences: currentProject.totalEvidences + 1 });
       if (cloudSession) void syncOneEvidence(newEvidence, currentProject);
       confetti({ particleCount: 20, spread: 55, origin: { y: 0.85 } });
-      showToast(captureSource === 'camera'
-        ? 'Evidência de campo salva com GPS e SHA-256 real.'
-        : 'Imagem importada salva e identificada como IMPORTADA com SHA-256 real.');
+      showToast(
+        captureSource === 'camera'
+          ? (gpsAssociated
+            ? 'Evidência de campo salva com GPS e SHA-256 real.'
+            : 'Evidência salva COM CARIMBO (GPS pendente — incompleta).')
+          : 'Imagem importada salva e identificada como IMPORTADA com SHA-256 real.',
+      );
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Falha desconhecida ao registrar a evidência.';
       showToast(`Falha no registro: ${message}`);
@@ -461,11 +453,7 @@ export default function App() {
 
   return (
     <div className="flex flex-col h-screen w-screen bg-slate-950 text-slate-100 overflow-hidden font-sans select-none">
-      
-      {/* BARRA SUPERIOR DE NAVEGAÇÃO / HEADER EXECUTIVO */}
       <header className="h-14 sm:h-16 bg-slate-900 border-b border-slate-800 flex items-center justify-between px-3 sm:px-6 shrink-0 z-30 shadow-md">
-        
-        {/* LOGO PROVA CAMPO */}
         <div className="flex items-center gap-3">
           <button 
             onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
@@ -492,7 +480,6 @@ export default function App() {
           </div>
         </div>
 
-        {/* NAVEGAÇÃO PRINCIPAL DAS ABAS (DESKTOP) */}
         <nav className="hidden sm:flex items-center gap-1 bg-slate-950/80 p-1 rounded-xl border border-slate-800">
           <button
             onClick={() => setActiveTab('camera')}
@@ -508,8 +495,7 @@ export default function App() {
 
           <button
             onClick={() => setActiveTab('galeria')}
-            className={`flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all ${
-              activeTab === 'galeria'
+            className={`flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all ${\n              activeTab === 'galeria'
                 ? 'bg-amber-500 text-slate-950 shadow-md'
                 : 'text-slate-400 hover:text-white hover:bg-slate-800'
             }`}
@@ -531,7 +517,6 @@ export default function App() {
           </button>
         </nav>
 
-        {/* SELETOR DE TEAMSPACE / PROJETOS DA EQUIPE */}
         <div className="flex items-center gap-2 sm:gap-3">
           <button
             onClick={() => setIsTeamspaceOpen(true)}
@@ -561,7 +546,6 @@ export default function App() {
         </div>
       </header>
 
-      {/* MENU MOBILE EXPANSÍVEL */}
       {mobileMenuOpen && (
         <div className="sm:hidden bg-slate-900 border-b border-slate-800 p-3 z-40 space-y-2 animate-in slide-in-from-top-2">
           <button
@@ -594,7 +578,6 @@ export default function App() {
         </div>
       )}
 
-      {/* ÁREA DE TRABALHO PRINCIPAL */}
       <main className="flex-1 flex min-h-0 relative overflow-hidden">
         {activeTab === 'camera' && (
           <>
@@ -621,7 +604,6 @@ export default function App() {
               onOpenSettings={() => setMobileInspectorOpen(true)}
             />
 
-            {/* Painel Lateral Inspector no Desktop */}
             <div className="hidden lg:block">
               <InspectorSidebar
                 currentNiche={currentNiche}
@@ -673,16 +655,13 @@ export default function App() {
         )}
       </main>
 
-      {/* NAVEGAÇÃO MOBILE SEMPRE VISÍVEL */}
       <nav className="sm:hidden shrink-0 grid grid-cols-3 gap-1 bg-slate-950 border-t border-slate-800 px-2 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] z-50">
         <button onClick={() => setActiveTab('camera')} className={`flex flex-col items-center justify-center gap-1 rounded-xl py-2 text-[10px] font-bold ${activeTab === 'camera' ? 'bg-amber-500 text-slate-950' : 'text-slate-400 bg-slate-900'}`}><Camera size={19} /><span>Câmera</span></button>
         <button onClick={() => setActiveTab('galeria')} className={`flex flex-col items-center justify-center gap-1 rounded-xl py-2 text-[10px] font-bold ${activeTab === 'galeria' ? 'bg-amber-500 text-slate-950' : 'text-slate-400 bg-slate-900'}`}><GalleryHorizontalEnd size={19} /><span>Registros ({evidences.length})</span></button>
         <button onClick={() => setActiveTab('relatorios')} className={`flex flex-col items-center justify-center gap-1 rounded-xl py-2 text-[10px] font-bold ${activeTab === 'relatorios' ? 'bg-amber-500 text-slate-950' : 'text-slate-400 bg-slate-900'}`}><FileText size={19} /><span>Relatórios</span></button>
       </nav>
 
-      {/* CANVAS OCULTO PARA COMPOSIÇÃO DE CARIMBO EM ALTA DEFINIÇÃO */}
       <canvas ref={canvasRef} className="hidden" />
-
 
       {mobileInspectorOpen && activeTab === 'camera' && (
         <div className="lg:hidden fixed inset-0 z-[70] bg-black/70 backdrop-blur-sm flex justify-end" onClick={() => setMobileInspectorOpen(false)}>
@@ -726,7 +705,6 @@ export default function App() {
         </div>
       )}
 
-      {/* MODAL MODO ANTES & DEPOIS */}
       {isBeforeAfterOpen && (
         <BeforeAfterModal
           project={currentProject}
@@ -734,7 +712,6 @@ export default function App() {
         />
       )}
 
-      {/* MODAL DO TEAMSPACE / PROJETOS */}
       {isTeamspaceOpen && (
         <TeamspaceModal
           projects={projects}
@@ -750,7 +727,6 @@ export default function App() {
         />
       )}
 
-      {/* MODAL DE INTEGRIDADE DO REGISTRO */}
       {selectedCertEvidence && (
         <AuthCertModal
           evidence={selectedCertEvidence}
@@ -771,7 +747,6 @@ export default function App() {
         />
       )}
 
-      {/* NOTIFICAÇÃO TOAST FLUTUANTE */}
       {toastMessage && (
         <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 bg-slate-900/95 border border-slate-700 text-white px-4 py-2.5 rounded-xl shadow-2xl flex items-center gap-2 text-xs font-semibold backdrop-blur-md animate-in fade-in duration-200">
           <Check size={16} className="text-emerald-400 shrink-0" />
