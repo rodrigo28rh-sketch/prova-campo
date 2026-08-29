@@ -10,6 +10,9 @@ jobs:
   android-debug:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      VITE_SUPABASE_URL: https://ciwgsygnksotzvkssluv.supabase.co
+      VITE_SUPABASE_PUBLISHABLE_KEY: sb_publishable_rknseBzX_ybojrPJ9lpPiQ_NW3h00rI
     steps:
       - uses: actions/checkout@v6
 
@@ -35,8 +38,11 @@ jobs:
       - name: Dependency audit
         run: npm audit --audit-level=high
 
-      - name: Build web app
-        run: npm run build
+      - name: Build web app with Supabase client configuration
+        run: |
+          test -n "$VITE_SUPABASE_URL"
+          test -n "$VITE_SUPABASE_PUBLISHABLE_KEY"
+          npm run build
 
       - name: Install Capacitor Android toolchain
         run: npm install --no-save --package-lock=false @capacitor/core@8.5.0 @capacitor/cli@8.5.0 @capacitor/android@8.5.0
@@ -72,7 +78,7 @@ jobs:
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: prova-campo-android-debug
+          name: prova-campo-v2.6-android-debug
           path: |
             android/app/build/outputs/apk/debug/app-debug.apk
             app-debug.apk.sha256
