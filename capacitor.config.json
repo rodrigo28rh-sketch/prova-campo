@@ -1,6 +1,6 @@
 {
-  "appId": "br.com.r7engenharia.provacampo.beta",
-  "appName": "Prova Campo BETA",
+  "appId": "br.com.r7engenharia.provacampo",
+  "appName": "Prova Campo",
   "webDir": "dist",
   "server": {
     "androidScheme": "https"
