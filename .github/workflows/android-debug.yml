@@ -70,7 +70,7 @@ jobs:
         run: sha256sum android/app/build/outputs/apk/debug/app-debug.apk | tee app-debug.apk.sha256
 
       - name: Upload APK artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: prova-campo-android-debug
           path: |
