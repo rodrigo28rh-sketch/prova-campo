@@ -233,6 +233,12 @@ export const CameraView: React.FC<CameraViewProps> = ({
 
   return (
     <div className="relative flex-1 flex flex-col items-center justify-center p-2 sm:p-4 min-h-0 bg-slate-950 overflow-hidden">
+      <div role="status" aria-live="polite" className="w-full max-w-2xl mb-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-700 bg-slate-900/95 px-3 py-2 text-xs">
+        <strong>R7 | PROVA CAMPO</strong>
+        <span className="max-w-[180px] truncate" title={project}>Obra: {project.trim() || "Nao identificada"}</span>
+        <span className={gpsVerified ? "text-emerald-400" : "text-amber-300"}>{gpsVerified ? "GPS validado" : "GPS pendente"}</span>
+        <span>{sourceMode === "camera" ? "Camera ativa" : sourceMode === "imported" ? "Foto importada" : "Camera indisponivel"}</span>
+      </div>
       
       {/* SELETOR RÁPIDO SUPERIOR DE NICHOS / MODELOS */}
       <div className="w-full max-w-2xl mb-2 sm:mb-3 z-20 flex items-center justify-between gap-2 overflow-x-auto pb-1 no-scrollbar">
