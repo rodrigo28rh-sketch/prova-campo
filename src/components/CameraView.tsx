@@ -294,10 +294,12 @@ export const CameraView: React.FC<CameraViewProps> = ({
               <p className="text-sm font-bold text-slate-200">{cameraError ? 'Câmera não disponível' : 'Iniciando câmera...'}</p>
               <p className="text-xs mt-1">{cameraError || 'Aguarde a solicitação de permissão do Android.'}</p>
               {cameraError && (
+                <>
                 <button onClick={() => nativeCameraInputRef.current?.click()} className="mt-2 mr-2 px-4 py-2 rounded-full bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold shadow-lg">Abrir camera do Android</button>
                 <button onClick={() => void startLiveCamera('environment')} className="mt-2 px-4 py-2 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow-lg">
                   Tentar novamente
                 </button>
+                </>
               )}
             </div>
           </div>
