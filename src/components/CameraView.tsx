@@ -73,6 +73,7 @@ export const CameraView: React.FC<CameraViewProps> = ({
   const imageFallbackRef = useRef<HTMLImageElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const nativeCameraInputRef = useRef<HTMLInputElement>(null);
   const autoStartAttemptedRef = useRef(false);
 
   // Relógio em tempo real com precisão
@@ -293,6 +294,7 @@ export const CameraView: React.FC<CameraViewProps> = ({
               <p className="text-sm font-bold text-slate-200">{cameraError ? 'Câmera não disponível' : 'Iniciando câmera...'}</p>
               <p className="text-xs mt-1">{cameraError || 'Aguarde a solicitação de permissão do Android.'}</p>
               {cameraError && (
+                <button onClick={() => nativeCameraInputRef.current?.click()} className="mt-2 mr-2 px-4 py-2 rounded-full bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold shadow-lg">Abrir camera do Android</button>
                 <button onClick={() => void startLiveCamera('environment')} className="mt-2 px-4 py-2 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow-lg">
                   Tentar novamente
                 </button>
@@ -534,6 +536,16 @@ export const CameraView: React.FC<CameraViewProps> = ({
         </div>
       </div>
 
+      {/* Captura pelo aplicativo de camera do Android: arquivo resultante e marcado como importado, nao como captura verificada da camera WebRTC. */}
+      <input
+        ref={nativeCameraInputRef}
+        type="file"
+        accept="image/*"
+        capture="environment"
+        onChange={handleImportPhoto}
+        className="hidden"
+        aria-label="Abrir camera do Android"
+      />
       {/* Input Oculto de Arquivo */}
       <input
         ref={fileInputRef}
