@@ -21,6 +21,7 @@ import { fitRenderDimensions } from './utils/fileSecurity';
 import { archiveEvidenceInStore, getLatestManifestHash, loadEvidences, saveEvidence, updateEvidenceInStore } from './utils/evidenceStore';
 import { createLocalProject, loadWorkspaceState, saveWorkspaceState } from './utils/workspaceStore';
 import { archiveCloudEvidence, CloudSession, isCloudConfigured, listCloudProjects, loadCloudSession, requestPasswordRecovery, restoreCloudEvidences, signInWithPassword, signOutCloud, syncEvidenceToCloud, validateSession } from './utils/supabaseHttp';
+import { getDevicePosition } from './utils/nativeDevice';
 
 function decimalToDms(value: number, latitude: boolean): string {
   const absolute = Math.abs(value);
@@ -218,61 +219,38 @@ export default function App() {
     setTimeout(() => setToastMessage(null), 3000);
   }
 
-  // Obter localização real por GPS. Nunca preenche valores fictícios.
-  function requestRealLocation() {
-    if (!navigator.geolocation) {
-      setGpsVerified(false);
-      setGpsCapturedAt(null);
-      showToast('Geolocalização não suportada neste dispositivo.');
-      return;
-    }
+  // Localização real: plugin nativo no app e Geolocation API no navegador.
+  async function requestRealLocation() {
     setIsLocating(true);
     setGpsVerified(false);
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        const lat = pos.coords.latitude;
-        const lng = pos.coords.longitude;
-        const acc = Number(pos.coords.accuracy.toFixed(1));
-        const alt = pos.coords.altitude === null ? null : Math.round(pos.coords.altitude);
-        const head = pos.coords.heading === null ? null : Math.round(pos.coords.heading);
-
-        if (!Number.isFinite(lat) || !Number.isFinite(lng) || !Number.isFinite(acc) || acc > 50) {
-          setIsLocating(false);
-          setGpsVerified(false);
-          setGpsCapturedAt(null);
-          showToast('GPS sem precisão suficiente. Vá para área aberta e tente novamente.');
-          return;
-        }
-
-        const latDms = decimalToDms(lat, true);
-        const lngDms = decimalToDms(lng, false);
-        const capturedAt = new Date(pos.timestamp || Date.now()).toISOString();
-
-        setCoordinates({
-          latitude: lat,
-          longitude: lng,
-          altitude: alt,
-          accuracy: acc,
-          formattedDec: `${lat.toFixed(6)}, ${lng.toFixed(6)}`,
-          formattedDms: `${latDms} ${lngDms}`,
-          heading: head,
-        });
-        setGpsCapturedAt(capturedAt);
-        setGpsVerified(true);
-        setIsLocating(false);
-        showToast(`GPS validado com precisão de ±${acc}m.`);
-      },
-      (error) => {
-        setIsLocating(false);
-        setGpsVerified(false);
-        setGpsCapturedAt(null);
-        const msg = error.code === error.PERMISSION_DENIED
-          ? 'Permissão de GPS negada. Libere a localização para registrar captura de campo.'
-          : 'Não foi possível obter uma posição GPS válida.';
-        showToast(msg);
-      },
-      { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 }
-    );
+    setGpsCapturedAt(null);
+    try {
+      const pos = await getDevicePosition();
+      const lat = pos.latitude;
+      const lng = pos.longitude;
+      const acc = Number(pos.accuracy.toFixed(1));
+      const alt = pos.altitude === null ? null : Math.round(pos.altitude);
+      const head = pos.heading === null ? null : Math.round(pos.heading);
+      if (!Number.isFinite(lat) || !Number.isFinite(lng) || !Number.isFinite(acc) || acc > 50) {
+        showToast(`GPS ainda sem precisão suficiente (±${Number.isFinite(acc) ? acc : '?'}m). Vá para área aberta e tente novamente.`);
+        return;
+      }
+      const latDms = decimalToDms(lat, true);
+      const lngDms = decimalToDms(lng, false);
+      const capturedAt = new Date(pos.timestamp || Date.now()).toISOString();
+      setCoordinates({ latitude: lat, longitude: lng, altitude: alt, accuracy: acc, formattedDec: `${lat.toFixed(6)}, ${lng.toFixed(6)}`, formattedDms: `${latDms} ${lngDms}`, heading: head });
+      setGpsCapturedAt(capturedAt);
+      setGpsVerified(true);
+      showToast(`GPS nativo validado com precisão de ±${acc}m.`);
+    } catch (error) {
+      const code = error instanceof Error ? error.message : 'LOCATION_FAILED';
+      const msg = code === 'LOCATION_PERMISSION_DENIED'
+        ? 'Permissão de localização negada. No Android, libere Localização para o Prova Campo.'
+        : code === 'LOCATION_UNAVAILABLE' ? 'Localização não disponível neste dispositivo.' : 'Não foi possível obter uma posição GPS válida.';
+      showToast(msg);
+    } finally {
+      setIsLocating(false);
+    }
   }
 
   // Captura com SHA-256 real dos bytes originais + manifesto determinístico.
@@ -282,20 +260,8 @@ export default function App() {
       return;
     }
 
-    if (!operator.trim()) {
-      setMobileInspectorOpen(true);
-      showToast('Informe o operador responsável antes de registrar a evidência.');
-      return;
-    }
-
     const gpsAgeMs = gpsCapturedAt ? Date.now() - new Date(gpsCapturedAt).getTime() : Number.POSITIVE_INFINITY;
     const freshGps = gpsVerified && gpsAgeMs <= 120000;
-    if (captureSource === 'camera' && !freshGps) {
-      setGpsVerified(false);
-      showToast('Atualize o GPS. A captura de campo exige posição válida obtida nos últimos 2 minutos.');
-      return;
-    }
-
     const canvas = canvasRef.current;
     if (!canvas) return;
 
@@ -318,7 +284,7 @@ export default function App() {
       ctx.clearRect(0, 0, width, height);
       ctx.drawImage(sourceEl, 0, 0, renderSize.width, renderSize.height);
       const cleanCaptureBlob = await canvasToBlob(canvas, 'image/jpeg', 0.96);
-      const originalBlob = captureSource === 'imported' && importedFile ? importedFile : cleanCaptureBlob;
+      const originalBlob = importedFile ?? cleanCaptureBlob;
       const originalHashSha256 = await sha256Blob(originalBlob);
       const originalUrl = await blobToDataUrl(originalBlob);
 
@@ -454,7 +420,9 @@ export default function App() {
       if (cloudSession) void syncOneEvidence(newEvidence, currentProject);
       confetti({ particleCount: 20, spread: 55, origin: { y: 0.85 } });
       showToast(captureSource === 'camera'
-        ? 'Evidência de campo salva com GPS e SHA-256 real.'
+        ? (gpsAssociated
+          ? 'Evidência de campo salva com GPS e SHA-256 real.'
+          : 'Foto salva com SHA-256. GPS não validado: registro marcado como incompleto.')
         : 'Imagem importada salva e identificada como IMPORTADA com SHA-256 real.');
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Falha desconhecida ao registrar a evidência.';
@@ -504,7 +472,7 @@ export default function App() {
               <div className="flex items-center gap-1.5">
                 <span className="font-black tracking-wider text-base text-white">PROVA CAMPO</span>
                 <span className="text-[10px] font-extrabold bg-emerald-500 text-slate-950 px-1.5 py-0.2 rounded font-mono">
-                  V2.4
+                  V2.6 CLOUD
                 </span>
               </div>
               <p className="text-[9px] text-slate-400 font-medium tracking-tight hidden xs:block">
@@ -694,6 +662,13 @@ export default function App() {
           />
         )}
       </main>
+
+      {/* NAVEGAÇÃO MOBILE SEMPRE VISÍVEL */}
+      <nav className="sm:hidden shrink-0 grid grid-cols-3 gap-1 bg-slate-950 border-t border-slate-800 px-2 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] z-50">
+        <button onClick={() => setActiveTab('camera')} className={`flex flex-col items-center justify-center gap-1 rounded-xl py-2 text-[10px] font-bold ${activeTab === 'camera' ? 'bg-amber-500 text-slate-950' : 'text-slate-400 bg-slate-900'}`}><Camera size={19} /><span>Câmera</span></button>
+        <button onClick={() => setActiveTab('galeria')} className={`flex flex-col items-center justify-center gap-1 rounded-xl py-2 text-[10px] font-bold ${activeTab === 'galeria' ? 'bg-amber-500 text-slate-950' : 'text-slate-400 bg-slate-900'}`}><GalleryHorizontalEnd size={19} /><span>Registros ({evidences.length})</span></button>
+        <button onClick={() => setActiveTab('relatorios')} className={`flex flex-col items-center justify-center gap-1 rounded-xl py-2 text-[10px] font-bold ${activeTab === 'relatorios' ? 'bg-amber-500 text-slate-950' : 'text-slate-400 bg-slate-900'}`}><FileText size={19} /><span>Relatórios</span></button>
+      </nav>
 
       {/* CANVAS OCULTO PARA COMPOSIÇÃO DE CARIMBO EM ALTA DEFINIÇÃO */}
       <canvas ref={canvasRef} className="hidden" />
