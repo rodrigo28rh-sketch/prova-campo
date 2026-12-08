@@ -27,6 +27,8 @@ const files = {
   attestation: read('supabase/functions/attest-evidence/index.ts'),
   envExample: read('.env.example'),
   capacitor: read('capacitor.config.json'),
+  nativeDevice: read('src/utils/nativeDevice.ts'),
+  reports: read('src/components/ReportsView.tsx'),
 };
 const allSource = Object.values(files).join('\n');
 
@@ -40,7 +42,7 @@ const checks = [
   ['Sem fallback GPS simulado', !allSource.includes('GPS simulado ativo')],
   ['Captura de câmera exige GPS recente', files.app.includes("captureSource === 'camera' && !freshGps") && files.app.includes('gpsAgeMs <= 120000')],
   ['Foto importada não herda GPS como origem', files.app.includes("const gpsAssociated = captureSource === 'camera' && freshGps")],
-  ['Hash de importação usa arquivo original', files.app.includes("captureSource === 'imported' && importedFile ? importedFile : cleanCaptureBlob")],
+  ['Hash preserva bytes originais de importação/câmera nativa', files.app.includes('const originalBlob = importedFile ?? cleanCaptureBlob')],
   ['Imagem renderizada é limitada para memória', files.app.includes('fitRenderDimensions') && files.fileSecurity.includes('maxPixels = 16_000_000')],
   ['Upload limita tamanho', files.fileSecurity.includes('15 * 1024 * 1024')],
   ['Upload limita megapixels', files.fileSecurity.includes('50_000_000')],
@@ -106,6 +108,12 @@ const checks = [
   ['Arquivamento privilegiado sai do RPC público', files.hardeningMigration.includes('drop function if exists public.pc_archive_evidence') && read('src/utils/supabaseHttp.ts').includes('/functions/v1/archive-evidence')],
   ['Logout revoga sessão no servidor quando online', read('src/utils/supabaseHttp.ts').includes('/auth/v1/logout')],
   ['Capacitor desabilita mixed content', files.capacitor.includes('"allowMixedContent": false')],
+  ['Câmera Android usa plugin nativo oficial', files.nativeDevice.includes("from '@capacitor/camera'") && files.camera.includes('takeNativePhoto') && files.camera.includes('captureWithNativeCamera')],
+  ['GPS Android usa plugin nativo oficial', files.nativeDevice.includes("from '@capacitor/geolocation'") && files.app.includes('getDevicePosition')],
+  ['Relatórios usam Filesystem e Share no app nativo', files.nativeDevice.includes("from '@capacitor/filesystem'") && files.nativeDevice.includes("from '@capacitor/share'") && files.exportHelpers.includes('shareBase64File')],
+  ['Navegação mobile deixa Registros e Relatórios visíveis', files.app.includes('NAVEGAÇÃO MOBILE SEMPRE VISÍVEL') && files.app.includes('<span>Relatórios</span>')],
+  ['Web mantém fallback getUserMedia sem ser caminho nativo', files.camera.includes('navigator.mediaDevices.getUserMedia') && files.camera.includes('if (nativeMode)')],
+
 ];
 
 let failed = 0;

@@ -1,0 +1,245 @@
+name: Prova Campo V2.5 Native Core Patch
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  patch-and-verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Apply Android native camera GPS reports patch
+        shell: bash
+        run: |
+          cat > src/utils/nativeDevice.ts <<'EOF'
+          import { Capacitor } from '@capacitor/core';
+          import { Camera, CameraResultType, CameraSource } from '@capacitor/camera';
+          import { Geolocation } from '@capacitor/geolocation';
+          import { Directory, Filesystem } from '@capacitor/filesystem';
+          import { Share } from '@capacitor/share';
+
+          export interface DevicePosition {
+            latitude: number;
+            longitude: number;
+            altitude: number | null;
+            accuracy: number;
+            heading: number | null;
+            timestamp: number;
+          }
+
+          export interface NativePhotoResult {
+            file: File;
+            dataUrl: string;
+          }
+
+          export function isNativeDevice(): boolean {
+            return Capacitor.isNativePlatform();
+          }
+
+          function blobToDataUrl(blob: Blob): Promise<string> {
+            return new Promise((resolve, reject) => {
+              const reader = new FileReader();
+              reader.onload = () => typeof reader.result === 'string' ? resolve(reader.result) : reject(new Error('Falha ao ler imagem nativa.'));
+              reader.onerror = () => reject(new Error('Falha ao ler imagem nativa.'));
+              reader.readAsDataURL(blob);
+            });
+          }
+
+          export async function takeNativePhoto(): Promise<NativePhotoResult> {
+            if (!isNativeDevice()) throw new Error('NATIVE_CAMERA_UNAVAILABLE');
+            const permissions = await Camera.requestPermissions({ permissions: ['camera'] });
+            if (permissions.camera !== 'granted') throw new Error('CAMERA_PERMISSION_DENIED');
+            const photo = await Camera.getPhoto({
+              source: CameraSource.Camera,
+              resultType: CameraResultType.Uri,
+              quality: 95,
+              allowEditing: false,
+              correctOrientation: true,
+              saveToGallery: false,
+            });
+            if (!photo.webPath) throw new Error('NATIVE_CAMERA_EMPTY_RESULT');
+            const response = await fetch(photo.webPath);
+            if (!response.ok) throw new Error('NATIVE_CAMERA_READ_FAILED');
+            const blob = await response.blob();
+            const mime = blob.type || `image/${photo.format || 'jpeg'}`;
+            const extension = photo.format === 'png' ? 'png' : photo.format === 'webp' ? 'webp' : 'jpg';
+            const file = new File([blob], `prova-campo-${Date.now()}.${extension}`, { type: mime, lastModified: Date.now() });
+            return { file, dataUrl: await blobToDataUrl(blob) };
+          }
+
+          export async function getDevicePosition(): Promise<DevicePosition> {
+            if (isNativeDevice()) {
+              const permission = await Geolocation.requestPermissions();
+              if (permission.location !== 'granted' && permission.coarseLocation !== 'granted') throw new Error('LOCATION_PERMISSION_DENIED');
+              const pos = await Geolocation.getCurrentPosition({ enableHighAccuracy: true, timeout: 15000, maximumAge: 0 });
+              return {
+                latitude: pos.coords.latitude,
+                longitude: pos.coords.longitude,
+                altitude: pos.coords.altitude,
+                accuracy: pos.coords.accuracy,
+                heading: pos.coords.heading,
+                timestamp: pos.timestamp || Date.now(),
+              };
+            }
+            if (!navigator.geolocation) throw new Error('LOCATION_UNAVAILABLE');
+            return await new Promise<DevicePosition>((resolve, reject) => {
+              navigator.geolocation.getCurrentPosition(
+                (pos) => resolve({
+                  latitude: pos.coords.latitude,
+                  longitude: pos.coords.longitude,
+                  altitude: pos.coords.altitude,
+                  accuracy: pos.coords.accuracy,
+                  heading: pos.coords.heading,
+                  timestamp: pos.timestamp || Date.now(),
+                }),
+                (error) => reject(new Error(error.code === error.PERMISSION_DENIED ? 'LOCATION_PERMISSION_DENIED' : 'LOCATION_FAILED')),
+                { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 },
+              );
+            });
+          }
+
+          function sanitizeFilename(filename: string): string {
+            return filename.replace(/[^A-Za-z0-9._-]+/g, '-').replace(/-+/g, '-').slice(0, 120);
+          }
+
+          export async function shareBase64File(filename: string, base64Data: string, mimeType: string, title: string): Promise<boolean> {
+            if (!isNativeDevice()) return false;
+            const saved = await Filesystem.writeFile({
+              path: sanitizeFilename(filename),
+              data: base64Data,
+              directory: Directory.Cache,
+              recursive: true,
+            });
+            await Share.share({ title, text: `${title} • ${mimeType}`, files: [saved.uri], dialogTitle: `Compartilhar ${title}` });
+            return true;
+          }
+
+          export async function shareTextFile(filename: string, text: string, mimeType: string, title: string): Promise<boolean> {
+            const bytes = new TextEncoder().encode(text);
+            let binary = '';
+            for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+            return shareBase64File(filename, btoa(binary), mimeType, title);
+          }
+          EOF
+
+          python3 <<'PY'
+          from pathlib import Path
+          import json
+
+          p=Path('src/App.tsx')
+          s=p.read_text()
+          s=s.replace("import { archiveCloudEvidence, CloudSession, isCloudConfigured, listCloudProjects, loadCloudSession, requestPasswordRecovery, restoreCloudEvidences, signInWithPassword, signOutCloud, syncEvidenceToCloud, validateSession } from './utils/supabaseHttp';\n", "import { archiveCloudEvidence, CloudSession, isCloudConfigured, listCloudProjects, loadCloudSession, requestPasswordRecovery, restoreCloudEvidences, signInWithPassword, signOutCloud, syncEvidenceToCloud, validateSession } from './utils/supabaseHttp';\nimport { getDevicePosition } from './utils/nativeDevice';\n")
+          start=s.index('  // Obter localização real por GPS. Nunca preenche valores fictícios.\n')
+          end=s.index('\n  // Captura com SHA-256 real', start)
+          new='''  // Localização real: usa plugin nativo no Android/iOS e Geolocation API apenas no navegador.\n  async function requestRealLocation() {\n    setIsLocating(true);\n    setGpsVerified(false);\n    setGpsCapturedAt(null);\n    try {\n      const pos = await getDevicePosition();\n      const lat = pos.latitude;\n      const lng = pos.longitude;\n      const acc = Number(pos.accuracy.toFixed(1));\n      const alt = pos.altitude === null ? null : Math.round(pos.altitude);\n      const head = pos.heading === null ? null : Math.round(pos.heading);\n      if (!Number.isFinite(lat) || !Number.isFinite(lng) || !Number.isFinite(acc) || acc > 50) {\n        showToast(`GPS ainda sem precisão suficiente (±${Number.isFinite(acc) ? acc : '?'}m). Vá para área aberta e tente novamente.`);\n        return;\n      }\n      const latDms = decimalToDms(lat, true);\n      const lngDms = decimalToDms(lng, false);\n      const capturedAt = new Date(pos.timestamp || Date.now()).toISOString();\n      setCoordinates({ latitude: lat, longitude: lng, altitude: alt, accuracy: acc, formattedDec: `${lat.toFixed(6)}, ${lng.toFixed(6)}`, formattedDms: `${latDms} ${lngDms}`, heading: head });\n      setGpsCapturedAt(capturedAt);\n      setGpsVerified(true);\n      showToast(`GPS nativo validado com precisão de ±${acc}m.`);\n    } catch (error) {\n      const code = error instanceof Error ? error.message : 'LOCATION_FAILED';\n      const msg = code === 'LOCATION_PERMISSION_DENIED'\n        ? 'Permissão de localização negada. No Android, libere Localização para o Prova Campo.'\n        : code === 'LOCATION_UNAVAILABLE' ? 'Localização não disponível neste dispositivo.' : 'Não foi possível obter uma posição GPS válida.';\n      showToast(msg);\n    } finally {\n      setIsLocating(false);\n    }\n  }\n'''
+          s=s[:start]+new+s[end:]
+          s=s.replace("const originalBlob = captureSource === 'imported' && importedFile ? importedFile : cleanCaptureBlob;", "const originalBlob = importedFile ?? cleanCaptureBlob;")
+          s=s.replace('                  V2.4\n', '                  V2.5\n')
+          anchor='''      {/* CANVAS OCULTO PARA COMPOSIÇÃO DE CARIMBO EM ALTA DEFINIÇÃO */}\n'''
+          mobile='''      {/* NAVEGAÇÃO MOBILE SEMPRE VISÍVEL: reduz dependência do menu hambúrguer. */}\n      <nav className="sm:hidden shrink-0 grid grid-cols-3 gap-1 bg-slate-950 border-t border-slate-800 px-2 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] z-50">\n        <button onClick={() => setActiveTab('camera')} className={`flex flex-col items-center justify-center gap-1 rounded-xl py-2 text-[10px] font-bold ${activeTab === 'camera' ? 'bg-amber-500 text-slate-950' : 'text-slate-400 bg-slate-900'}`}><Camera size={19} /><span>Câmera</span></button>\n        <button onClick={() => setActiveTab('galeria')} className={`flex flex-col items-center justify-center gap-1 rounded-xl py-2 text-[10px] font-bold ${activeTab === 'galeria' ? 'bg-amber-500 text-slate-950' : 'text-slate-400 bg-slate-900'}`}><GalleryHorizontalEnd size={19} /><span>Registros ({evidences.length})</span></button>\n        <button onClick={() => setActiveTab('relatorios')} className={`flex flex-col items-center justify-center gap-1 rounded-xl py-2 text-[10px] font-bold ${activeTab === 'relatorios' ? 'bg-amber-500 text-slate-950' : 'text-slate-400 bg-slate-900'}`}><FileText size={19} /><span>Relatórios</span></button>\n      </nav>\n\n'''
+          if 'NAVEGAÇÃO MOBILE SEMPRE VISÍVEL' not in s:
+            s=s.replace(anchor,mobile+anchor,1)
+          p.write_text(s)
+
+          p=Path('src/components/CameraView.tsx')
+          s=p.read_text()
+          s=s.replace("import { validateImageFile } from '../utils/fileSecurity';\n", "import { validateImageFile } from '../utils/fileSecurity';\nimport { isNativeDevice, takeNativePhoto } from '../utils/nativeDevice';\n")
+          s=s.replace("  const [cameraError, setCameraError] = useState<string | null>(null);\n", "  const [cameraError, setCameraError] = useState<string | null>(null);\n  const nativeMode = isNativeDevice();\n")
+          old='''  // Em aplicativo instalado a câmera deve abrir como tela principal, sem exigir um toque extra.\n  useEffect(() => {\n    if (autoStartAttemptedRef.current) return;\n    autoStartAttemptedRef.current = true;\n    const timer = window.setTimeout(() => {\n      void startLiveCamera('environment');\n    }, 250);\n    return () => window.clearTimeout(timer);\n  }, []);\n'''
+          new='''  // Web/PWA mantém preview WebRTC. No app nativo usamos a câmera oficial do Android/iOS.\n  useEffect(() => {\n    if (nativeMode || autoStartAttemptedRef.current) return;\n    autoStartAttemptedRef.current = true;\n    const timer = window.setTimeout(() => { void startLiveCamera('environment'); }, 250);\n    return () => window.clearTimeout(timer);\n  }, [nativeMode]);\n'''
+          if old not in s: raise SystemExit('camera autostart anchor not found')
+          s=s.replace(old,new)
+          marker='  // Iniciar Câmera\n'
+          block='''  async function captureWithNativeCamera() {\n    if (!gpsVerified) {\n      onNotify('Validando GPS antes da foto. Aguarde o indicador ficar verde e toque novamente na câmera.');\n      onRequestGps();\n      return;\n    }\n    try {\n      setCapturingAnim(true);\n      setCameraError(null);\n      const result = await takeNativePhoto();\n      await validateImageFile(result.file);\n      setImportedFile(result.file);\n      setImportedPreviewUrl(result.dataUrl);\n      setSourceMode('camera');\n      setStreaming(false);\n      const image = new Image();\n      image.onload = () => { void onCapture(image, 'camera', result.file); setCapturingAnim(false); };\n      image.onerror = () => { setCapturingAnim(false); setCameraError('A câmera fotografou, mas a imagem não pôde ser carregada para o registro.'); };\n      image.src = result.dataUrl;\n    } catch (error) {\n      setCapturingAnim(false);\n      const code = error instanceof Error ? error.message : 'NATIVE_CAMERA_FAILED';\n      const message = code === 'CAMERA_PERMISSION_DENIED'\n        ? 'Permissão de câmera negada. Libere Câmera em Configurações > Apps > Prova Campo > Permissões.'\n        : code.toLowerCase().includes('cancel') ? 'Captura cancelada.' : 'Não foi possível abrir a câmera nativa do Android.';\n      setCameraError(message);\n      onNotify(message);\n    }\n  }\n\n'''
+          s=s.replace(marker,block+marker,1)
+          s=s.replace("  async function startLiveCamera(targetFacing = facing) {\n    try {", "  async function startLiveCamera(targetFacing = facing) {\n    if (nativeMode) { await captureWithNativeCamera(); return; }\n    try {",1)
+          s=s.replace("  function handleSwitchLens() {\n    const nextFacing", "  function handleSwitchLens() {\n    if (nativeMode) { onNotify('Use o botão de troca de lente dentro da câmera nativa do Android.'); return; }\n    const nextFacing",1)
+          a=s.index('  function triggerShutter() {')
+          b=s.index('\n  const timeFormatted',a)
+          s=s[:a]+'''  function triggerShutter() {\n    if (nativeMode) { void captureWithNativeCamera(); return; }\n    const blocked = sourceMode === 'demo' || (sourceMode === 'camera' && !gpsVerified);\n    if (blocked) return;\n    setCapturingAnim(true);\n    const sourceEl = streaming && videoRef.current ? videoRef.current : imageFallbackRef.current;\n    if (sourceEl) void onCapture(sourceEl, sourceMode, sourceMode === 'imported' ? importedFile : null);\n    setTimeout(() => setCapturingAnim(false), 300);\n  }\n'''+s[b:]
+          s=s.replace("  const shutterDisabled = sourceMode === 'demo' || (sourceMode === 'camera' && !gpsVerified);", "  const shutterDisabled = nativeMode ? false : sourceMode === 'demo' || (sourceMode === 'camera' && !gpsVerified);")
+          s=s.replace("{sourceMode === 'imported' && importedPreviewUrl && (", "{(sourceMode === 'imported' || (nativeMode && sourceMode === 'camera')) && importedPreviewUrl && (")
+          a=s.index("        {!streaming && sourceMode === 'demo' && (\n")
+          b=s.index("\n        {/* Câmera Real via WebRTC */}\n",a)
+          empty='''        {!streaming && sourceMode === 'demo' && (\n          <div className="absolute inset-0 flex flex-col items-center justify-center gap-4 bg-slate-950 text-slate-400 px-8 text-center">\n            <Camera size={58} className={nativeMode ? 'text-emerald-400' : 'text-slate-600'} />\n            <div>\n              <p className="text-base font-black text-slate-100">{nativeMode ? 'Câmera nativa Android' : cameraError ? 'Câmera não disponível' : 'Iniciando câmera...'}</p>\n              <p className="text-xs mt-1 max-w-xs">{nativeMode ? (gpsVerified ? 'GPS validado. Toque abaixo para abrir a câmera do aparelho.' : 'Primeiro valide o GPS; depois a câmera do aparelho abrirá em tela cheia.') : (cameraError || 'Aguarde a solicitação de permissão do navegador.')}</p>\n              {nativeMode ? (\n                <button onClick={() => void captureWithNativeCamera()} className="mt-4 px-5 py-3 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-black shadow-lg">{gpsVerified ? 'Abrir câmera' : 'Validar GPS primeiro'}</button>\n              ) : cameraError && (\n                <button onClick={() => void startLiveCamera('environment')} className="mt-2 px-4 py-2 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow-lg">Tentar novamente</button>\n              )}\n            </div>\n          </div>\n        )}\n'''
+          s=s[:a]+empty+s[b:]
+          s=s.replace('<span className="hidden xs:inline">Ativar câmera</span>', '<span className="hidden xs:inline">{nativeMode ? \'Abrir câmera\' : \'Ativar câmera\'}</span>')
+          status="<span>{sourceMode === 'camera' ? (gpsVerified ? 'Captura de campo pronta • GPS validado • SHA-256 real no registro' : 'Atualize o GPS para habilitar captura de campo') : sourceMode === 'imported' ? 'Imagem importada será identificada permanentemente como IMPORTADA' : 'Camera inativa - ative a camera ou importe uma imagem'}</span>"
+          native_status="<span>{nativeMode ? (gpsVerified ? 'Android nativo pronto • GPS validado • toque em Câmera ou no obturador' : 'Android nativo pronto • valide o GPS para liberar a captura') : sourceMode === 'camera' ? (gpsVerified ? 'Captura de campo pronta • GPS validado • SHA-256 real no registro' : 'Atualize o GPS para habilitar captura de campo') : sourceMode === 'imported' ? 'Imagem importada será identificada permanentemente como IMPORTADA' : 'Câmera inativa - ative a câmera ou importe uma imagem'}</span>"
+          if status not in s: raise SystemExit('camera status anchor not found')
+          s=s.replace(status,native_status)
+          p.write_text(s)
+
+          p=Path('src/utils/exportHelpers.ts')
+          s=p.read_text()
+          s=s.replace("import { NICHE_CONFIGS } from '../data/mockData';\n", "import { NICHE_CONFIGS } from '../data/mockData';\nimport { isNativeDevice, shareBase64File, shareTextFile } from './nativeDevice';\n")
+          s=s.replace('export function generatePdfReport(', 'export async function generatePdfReport(')
+          s=s.replace("  doc.save(`prova-campo-${reportType}-${project.code}-${Date.now()}.pdf`);", "  const filename = `prova-campo-${reportType}-${project.code}-${Date.now()}.pdf`;\n  if (isNativeDevice()) {\n    const dataUri = doc.output('datauristring');\n    const base64 = dataUri.slice(dataUri.indexOf(',') + 1);\n    await shareBase64File(filename, base64, 'application/pdf', 'Relatório Prova Campo');\n  } else { doc.save(filename); }")
+          s=s.replace('export function exportEvidencesToCsv(project: ProjectWorkspace, evidences: CapturedEvidence[]) {','export async function exportEvidencesToCsv(project: ProjectWorkspace, evidences: CapturedEvidence[]) {')
+          old="  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });\n  const url = URL.createObjectURL(blob);\n  const link = document.createElement('a');\n  link.href = url;\n  link.download = `prova-campo-evidencias-${project.code}-${Date.now()}.csv`;\n  link.click();\n  URL.revokeObjectURL(url);"
+          new="  const filename = `prova-campo-evidencias-${project.code}-${Date.now()}.csv`;\n  if (await shareTextFile(filename, csvContent, 'text/csv;charset=utf-8', 'Planilha Prova Campo')) return;\n  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });\n  const url = URL.createObjectURL(blob);\n  const link = document.createElement('a');\n  link.href = url; link.download = filename; link.click(); URL.revokeObjectURL(url);"
+          s=s.replace(old,new)
+          s=s.replace('export function exportEvidencesToGeoJson(project: ProjectWorkspace, evidences: CapturedEvidence[]) {','export async function exportEvidencesToGeoJson(project: ProjectWorkspace, evidences: CapturedEvidence[]) {')
+          old="  const blob = new Blob([JSON.stringify(geojson, null, 2)], { type: 'application/geo+json' });\n  const url = URL.createObjectURL(blob);\n  const link = document.createElement('a');\n  link.href = url;\n  link.download = `prova-campo-${project.code}.geojson`;\n  link.click();\n  URL.revokeObjectURL(url);"
+          new="  const content = JSON.stringify(geojson, null, 2);\n  const filename = `prova-campo-${project.code}.geojson`;\n  if (await shareTextFile(filename, content, 'application/geo+json', 'GeoJSON Prova Campo')) return;\n  const blob = new Blob([content], { type: 'application/geo+json' });\n  const url = URL.createObjectURL(blob);\n  const link = document.createElement('a');\n  link.href = url; link.download = filename; link.click(); URL.revokeObjectURL(url);"
+          s=s.replace(old,new)
+          p.write_text(s)
+
+          p=Path('src/components/ReportsView.tsx')
+          s=p.read_text().replace("onClick={() => generatePdfReport(project, activeEvidences, selectedReportType, undefined, signatureData)}", "onClick={() => void generatePdfReport(project, activeEvidences, selectedReportType, undefined, signatureData)}")
+          s=s.replace("onClick={() => exportEvidencesToCsv(project, activeEvidences)}", "onClick={() => void exportEvidencesToCsv(project, activeEvidences)}")
+          s=s.replace("onClick={() => exportEvidencesToGeoJson(project, activeEvidences)}", "onClick={() => void exportEvidencesToGeoJson(project, activeEvidences)}")
+          p.write_text(s)
+
+          p=Path('scripts/security-regression.mjs')
+          s=p.read_text()
+          s=s.replace("  capacitor: read('capacitor.config.json'),\n", "  capacitor: read('capacitor.config.json'),\n  nativeDevice: read('src/utils/nativeDevice.ts'),\n  reports: read('src/components/ReportsView.tsx'),\n")
+          s=s.replace("  ['Hash de importação usa arquivo original', files.app.includes(\"captureSource === 'imported' && importedFile ? importedFile : cleanCaptureBlob\")],", "  ['Hash preserva bytes originais de importação/câmera nativa', files.app.includes('const originalBlob = importedFile ?? cleanCaptureBlob')],")
+          old="  ['Câmera tenta iniciar automaticamente no app', files.camera.includes(\"void startLiveCamera('environment')\") && files.camera.includes('autoStartAttemptedRef')],\n  ['Câmera informa falha de permissão e permite nova tentativa', files.camera.includes('cameraError') && files.camera.includes('Tentar novamente') && files.camera.includes('NotAllowedError')],"
+          new="  ['Câmera Android usa plugin nativo oficial', files.nativeDevice.includes(\"from '@capacitor/camera'\") && files.camera.includes('takeNativePhoto') && files.camera.includes('captureWithNativeCamera')],\n  ['GPS Android usa plugin nativo oficial', files.nativeDevice.includes(\"from '@capacitor/geolocation'\") && files.app.includes('getDevicePosition')],\n  ['Relatórios usam Filesystem e Share no app nativo', files.nativeDevice.includes(\"from '@capacitor/filesystem'\") && files.nativeDevice.includes(\"from '@capacitor/share'\") && files.exportHelpers.includes('shareBase64File')],\n  ['Navegação mobile deixa Registros e Relatórios visíveis', files.app.includes('NAVEGAÇÃO MOBILE SEMPRE VISÍVEL') && files.app.includes('<span>Relatórios</span>')],\n  ['Web mantém fallback getUserMedia sem ser o caminho nativo', files.camera.includes('navigator.mediaDevices.getUserMedia') && files.camera.includes('if (nativeMode)')],"
+          if old not in s: raise SystemExit('security camera checks anchor not found')
+          s=s.replace(old,new)
+          p.write_text(s)
+
+          p=Path('package.json')
+          data=json.loads(p.read_text()); data['version']='2.5.0'; p.write_text(json.dumps(data,ensure_ascii=False,indent=2)+'\n')
+          PY
+
+      - name: Install official Capacitor native plugins and refresh lockfile
+        run: |
+          npm install --save-exact @capacitor/core@8.5.0 @capacitor/camera@8 @capacitor/geolocation@8 @capacitor/filesystem@8 @capacitor/share@8
+          npm install --save-dev --save-exact @capacitor/cli@8.5.0 @capacitor/android@8.5.0
+
+      - name: Verify security regression
+        run: npm run check:security
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Dependency audit
+        run: npm audit --audit-level=high
+
+      - name: Build web app
+        run: npm run build
+
+      - name: Commit verified patch
+        shell: bash
+        run: |
+          git config user.name "R7 App Factory"
+          git config user.email "actions@users.noreply.github.com"
+          git rm .github/workflows/native-v25-patch.yml
+          git add src package.json package-lock.json
+          git commit -m "feat: use native Android camera GPS and report sharing"
+          git push origin HEAD:${GITHUB_REF_NAME}

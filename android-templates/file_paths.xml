@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Copiar para: android/app/src/main/res/xml/file_paths.xml
+  após `npx cap add android` / `npx cap sync`.
+
+  Authority no Manifest: ${applicationId}.fileprovider
+  (ex.: br.com.r7engenharia.provacampo.fileprovider)
+
+  grantUriPermissions="true" + exported="false" no <provider>.
+-->
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Cache interno — Capacitor Camera / Filesystem Directory.Cache -->
+    <cache-path name="my_cache_images" path="." />
+    <cache-path name="cache" path="." />
+
+    <!-- Arquivos internos do app — Directory.Data / Directory.Documents -->
+    <files-path name="files" path="." />
+    <files-path name="my_images" path="." />
+
+    <!-- Storage externo do app (Android/data/...) -->
+    <external-files-path name="external_files" path="." />
+    <external-cache-path name="external_cache" path="." />
+
+    <!-- Storage externo amplo (compartilhamento / galeria quando aplicável) -->
+    <external-path name="external" path="." />
+    <external-path name="my_images" path="." />
+</paths>

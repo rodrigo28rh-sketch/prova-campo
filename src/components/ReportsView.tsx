@@ -118,7 +118,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
           {/* Botões de Ação Global de Exportação */}
           <div className="flex flex-wrap items-center gap-2">
             <button
-              onClick={() => generatePdfReport(project, activeEvidences, selectedReportType, undefined, signatureData)}
+              onClick={() => void generatePdfReport(project, activeEvidences, selectedReportType, undefined, signatureData)}
               className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs shadow-lg transition-all active:scale-95"
             >
               <Download size={16} />
@@ -126,7 +126,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
             </button>
 
             <button
-              onClick={() => exportEvidencesToCsv(project, activeEvidences)}
+              onClick={() => void exportEvidencesToCsv(project, activeEvidences)}
               className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-semibold text-xs border border-slate-700 transition-all active:scale-95"
               title="Exportar Planilha Excel / CSV"
             >
@@ -135,7 +135,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
             </button>
 
             <button
-              onClick={() => exportEvidencesToGeoJson(project, activeEvidences)}
+              onClick={() => void exportEvidencesToGeoJson(project, activeEvidences)}
               className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-semibold text-xs border border-slate-700 transition-all active:scale-95"
               title="Exportar para Google Earth"
             >
